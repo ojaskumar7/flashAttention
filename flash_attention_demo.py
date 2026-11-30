@@ -20,9 +20,10 @@ def reference_attention(Q, K, V, causal=False):
 
 
 def streaming_attention(Q, K, V, tile_size, causal=False):
+    assert Q.shape == K.shape == V.shape, (Q.shape, K.shape, V.shape)
     n, d = Q.shape
     scale = 1.0 / np.sqrt(d)
-    out = np.zeros((n, Q.shape[-1]))
+    q_idx = np.arange(n)[:, None]
     m = np.full(n, -np.inf)
     l = np.zeros(n)
     u = np.zeros((n, V.shape[-1]))
@@ -31,7 +32,6 @@ def streaming_attention(Q, K, V, tile_size, causal=False):
         stop = min(start + tile_size, n)
         scores = (Q @ K[start:stop].T) * scale
         if causal:
-            q_idx = np.arange(n)[:, None]
             k_idx = np.arange(start, stop)[None, :]
             scores = np.where(k_idx > q_idx, -np.inf, scores)
 
@@ -71,18 +71,29 @@ def main():
         (64, 32, 8),
         (100, 24, 13),
         (257, 64, 32),
+        (8, 4, 16),
     ]
     print(f"{'n':>4} {'d':>3} {'tile':>4} {'causal':>6} {'max_abs':>12} {'rel_l2':>12}")
     worst_abs = worst_rel = 0.0
     for n, d, tile in cases:
         for causal in (False, True):
             abs_err, rel_err = compare(n, d, tile, causal)
+            assert np.isfinite(abs_err) and np.isfinite(rel_err), (n, d, tile, causal)
             worst_abs = max(worst_abs, abs_err)
             worst_rel = max(worst_rel, rel_err)
             print(f"{n:>4} {d:>3} {tile:>4} {str(causal):>6} {abs_err:>12.3e} {rel_err:>12.3e}")
     print(f"\nworst max_abs={worst_abs:.3e} worst rel_l2={worst_rel:.3e}")
     assert worst_abs < 1e-10, worst_abs
     assert worst_rel < 1e-10, worst_rel
+
+    Q = np.array([[1.0], [1.0]])
+    K = np.array([[1.0], [1.0]])
+    V = np.array([[0.0], [10.0]])
+    np.testing.assert_allclose(reference_attention(Q, K, V, causal=True), [[0.0], [5.0]])
+    np.testing.assert_allclose(reference_attention(Q, K, V, causal=False), [[5.0], [5.0]])
+    for tile in (1, 2):
+        np.testing.assert_allclose(streaming_attention(Q, K, V, tile, causal=True), [[0.0], [5.0]])
+        np.testing.assert_allclose(streaming_attention(Q, K, V, tile, causal=False), [[5.0], [5.0]])
 
 
 if __name__ == "__main__":
